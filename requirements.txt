@@ -1,12 +1,44 @@
 # P2P Network Dependencies
 # ========================
 
-# Cryptography - E2E encryption using libsodium
-pynacl>=1.5.0
+# Async HTTP client/server
+aiohttp
 
-# Async SQLite for ledger operations
-aiosqlite>=0.19.0
+# Async console input
+aioconsole
 
-# Sandbox for executing untrusted code
-RestrictedPython>=6.0
+# HTML parsing for web_reader agent
+beautifulsoup4
 
+# Environment configuration (.env files)
+python-dotenv
+
+# Cryptography (Ed25519, Curve25519, NaCl)
+pynacl
+
+# Colored terminal output
+colorama
+
+# Async SQLite for ledger
+aiosqlite
+
+# Async file operations
+aiofiles
+
+# Sandbox for contracts (optional)
+RestrictedPython
+
+# Distributed AI Inference
+numpy>=1.24.0
+
+# PyTorch Model Loading (optional, for real inference)
+# torch>=2.0.0
+# transformers>=4.35.0
+# accelerate>=0.24.0
+# safetensors>=0.4.0
+
+# Web UI
+nicegui>=1.4.0
+
+# [PRODUCTION] System monitoring
+psutil>=5.9.0

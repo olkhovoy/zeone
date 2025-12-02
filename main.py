@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-P2P Network Node - Точка входа (Layer 3: Market)
-================================================
+P2P Network Node - Production Ready
+===================================
 
 [DECENTRALIZATION] Этот скрипт запускает полностью децентрализованный узел:
 - Генерирует или загружает криптографическую идентичность
@@ -19,8 +19,19 @@ P2P Network Node - Точка входа (Layer 3: Market)
 - Обработка SERVICE_REQUEST от других узлов
 - Биллинг через Ledger
 
+[PRODUCTION] Production-ready features:
+- Persistence: сохранение состояния между перезапусками
+- Security: rate limiting, DoS protection, ban system
+- Monitoring: health checks, metrics export
+
+[WEBUI] Web Interface:
+- Dashboard, Peers, Services, AI, DHT, Economy
+- Real-time updates
+- Modern UI
+
 Использование:
     python main.py [--port PORT] [--bootstrap HOST:PORT] [--identity FILE]
+    python main.py --webui  # Запуск с Web UI
 
 Примеры:
     # Запуск первого узла (bootstrap)
@@ -29,7 +40,13 @@ P2P Network Node - Точка входа (Layer 3: Market)
     # Подключение к существующему узлу
     python main.py --port 8469 --bootstrap 127.0.0.1:8468
     
-    # Тест Echo сервиса
+    # Запуск с Web UI
+    python main.py --port 8468 --webui --webui-port 8080
+    
+    # Production mode с метриками
+    python main.py --port 8468 --metrics --health-port 9090
+    
+    # Тест Echo сервиса (в консоли)
     >>> echo Hello World
 """
 
@@ -38,14 +55,49 @@ import asyncio
 import logging
 import signal
 import sys
+import time
 from pathlib import Path
 from typing import List, Tuple, Optional
+
+# Загрузка переменных окружения из .env файла
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass  # python-dotenv не установлен
 
 from config import config
 from core.node import Node
 from core.transport import Crypto, Message, MessageType
 from economy.ledger import Ledger, DEFAULT_DEBT_LIMIT_BYTES
 from agents.manager import AgentManager, ServiceRequest, ServiceResponse
+
+# Production imports (optional)
+try:
+    from core.persistence import StateManager, NodeState, PeerRecord as PersistentPeerRecord
+    PERSISTENCE_AVAILABLE = True
+except ImportError:
+    PERSISTENCE_AVAILABLE = False
+
+try:
+    from core.security import RateLimiter, DoSProtector, RateLimitResult
+    SECURITY_AVAILABLE = True
+except ImportError:
+    SECURITY_AVAILABLE = False
+
+try:
+    from core.monitoring import HealthChecker, HealthStatus, MetricsCollector, get_metrics
+    from core.monitoring.health import check_memory, check_disk, check_cpu
+    MONITORING_AVAILABLE = True
+except ImportError:
+    MONITORING_AVAILABLE = False
+
+# Cortex - Autonomous Knowledge System
+try:
+    from cortex import CortexService, create_cortex_service
+    CORTEX_AVAILABLE = True
+except ImportError:
+    CORTEX_AVAILABLE = False
 
 
 # Настройка логирования
@@ -107,16 +159,37 @@ def parse_bootstrap(bootstrap_str: str) -> List[Tuple[str, int]]:
 async def interactive_shell(
     node: Node,
     ledger: Ledger,
-    agent_manager: AgentManager
+    agent_manager: AgentManager,
+    kademlia = None,
+    rate_limiter = None,
+    dos_protector = None,
+    health_checker = None,
+    metrics_collector = None,
 ) -> None:
     """
     Интерактивная оболочка для взаимодействия с узлом.
     """
     print("\n" + "=" * 60)
-    print("P2P Node Interactive Shell (Layer 3: Market)")
+    print("P2P Node Interactive Shell (Production Ready)")
     print(f"Node ID: {node.node_id[:32]}...")
     print(f"Listening on: {node.host}:{node.port}")
     print(f"Services: {', '.join(agent_manager._agents.keys())}")
+    if kademlia:
+        print(f"DHT: Active (ID: {kademlia.local_id.hex()[:16]}...)")
+    else:
+        print("DHT: Not available")
+    # Production status
+    prod_features = []
+    if rate_limiter:
+        prod_features.append("RateLimit")
+    if dos_protector:
+        prod_features.append("DoS")
+    if health_checker:
+        prod_features.append("Health")
+    if metrics_collector:
+        prod_features.append("Metrics")
+    if prod_features:
+        print(f"Production: {', '.join(prod_features)}")
     print("Type 'help' for commands, 'quit' to exit")
     print("=" * 60 + "\n")
     
@@ -153,6 +226,41 @@ Available commands:
   services          - List available services on this node
   echo <peer_id> <text>  - Send Echo request to peer (test billing)
   request <peer_id> <service> <data> <budget> - Send service request
+  
+[AI] LLM commands:
+  ask <prompt>           - Ask local Ollama (llm_local service)
+  ask <peer_id> <prompt> - Ask peer's LLM service
+  models                 - List available Ollama models (local)
+
+[DISTRIBUTED AI] Distributed Inference:
+  dist generate <prompt> - Generate using distributed pipeline
+  dist models            - List available distributed models
+  dist shards            - Show local model shards
+  dist load <model> <start> <end> - Load model shard (mock)
+  dist unload            - Unload current shard
+  dist status            - Show distributed inference status
+
+[DHT] Distributed Hash Table:
+  dht put <key> <value>  - Store data in DHT
+  dht get <key>          - Retrieve data from DHT
+  dht del <key>          - Delete data from local DHT storage
+  dht info               - Show DHT statistics
+  routing                - Show routing table info
+
+[NAT] NAT Traversal:
+  nat info               - Show NAT type and public address
+  nat candidates         - Show local ICE candidates
+  nat relay start        - Start P2P relay server (if public IP)
+  nat relay stop         - Stop relay server
+  nat connect <peer_id>  - Connect to peer using ICE
+
+[PRODUCTION] Health & Monitoring:
+  health              - Show health check status
+  metrics             - Show collected metrics
+  security            - Show security stats (rate limits, bans)
+  banned              - List banned peers
+  ban <peer_id> [sec] - Ban peer for N seconds
+  unban <peer_id>     - Unban peer
   
 Other:
   id                - Show this node's ID
@@ -420,6 +528,650 @@ Ledger Statistics:
                 else:
                     print(f"[ERROR] Failed to send request")
             
+            # [AI] LLM commands
+            elif cmd == "ask":
+                # ask <prompt> - локальный запрос к Ollama
+                # ask <peer_id> <prompt> - запрос к пиру
+                if not args:
+                    print("[ERROR] Usage: ask <prompt> OR ask <peer_id> <prompt>")
+                    continue
+                
+                parts = args.split(maxsplit=1)
+                
+                # Проверяем, похоже ли первое слово на peer_id
+                potential_peer = parts[0]
+                is_peer_id = False
+                target_peer = None
+                
+                if len(potential_peer) >= 8:  # Минимум 8 символов для ID
+                    for peer in node.peer_manager.get_active_peers():
+                        if peer.node_id.startswith(potential_peer) or peer.node_id[:16].startswith(potential_peer):
+                            is_peer_id = True
+                            target_peer = peer
+                            break
+                
+                if is_peer_id and target_peer and len(parts) > 1:
+                    # Запрос к пиру
+                    prompt = parts[1]
+                    print(f"[AI] Sending prompt to peer {target_peer.node_id[:16]}...")
+                    print(f"     Prompt: '{prompt[:50]}...' ({len(prompt)} chars)")
+                    
+                    success = await node.request_service(
+                        target_peer.node_id,
+                        "llm_local",  # Или "llm_prompt" для облачного
+                        {"prompt": prompt},
+                        50,  # Бюджет
+                    )
+                    
+                    if success:
+                        print("[OK] LLM request sent, waiting for response...")
+                    else:
+                        print("[ERROR] Failed to send LLM request")
+                else:
+                    # Локальный запрос к Ollama
+                    prompt = args
+                    
+                    # Проверяем, есть ли OllamaAgent
+                    ollama_agent = agent_manager._agents.get("llm_local")
+                    if not ollama_agent:
+                        print("[ERROR] OllamaAgent not available on this node")
+                        continue
+                    
+                    print(f"[AI] Asking local Ollama...")
+                    print(f"     Prompt: '{prompt[:50]}{'...' if len(prompt) > 50 else ''}'")
+                    
+                    try:
+                        result, units = await ollama_agent.execute({"prompt": prompt})
+                        
+                        if "error" in result:
+                            print(f"[ERROR] Ollama: {result['error']}")
+                        else:
+                            response = result.get("response", "")
+                            model = result.get("model", "unknown")
+                            eval_count = result.get("eval_count", 0)
+                            
+                            print(f"\n[AI Response] ({model}, {eval_count} tokens)")
+                            print("-" * 40)
+                            print(response)
+                            print("-" * 40)
+                            print(f"Cost: {units * ollama_agent.price_per_unit:.1f} units")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+            
+            elif cmd == "models":
+                # Показать доступные модели Ollama
+                ollama_agent = agent_manager._agents.get("llm_local")
+                if not ollama_agent:
+                    print("[ERROR] OllamaAgent not available on this node")
+                    continue
+                
+                print("[AI] Checking Ollama models...")
+                try:
+                    models = await ollama_agent.list_models()
+                    if models:
+                        print(f"[OK] Available models ({len(models)}):")
+                        for m in models:
+                            default_marker = " [DEFAULT]" if m == ollama_agent.model_name else ""
+                            print(f"  - {m}{default_marker}")
+                    else:
+                        print("[WARN] No models found or Ollama offline")
+                except Exception as e:
+                    print(f"[ERROR] {e}")
+            
+            # [DISTRIBUTED AI] Distributed Inference commands
+            elif cmd == "dist":
+                if not args:
+                    print("[ERROR] Usage: dist <generate|models|shards|load|unload|status> [args]")
+                    continue
+                
+                parts = args.split(maxsplit=2)
+                subcmd = parts[0].lower()
+                
+                # Получаем distributed компоненты (если доступны)
+                dist_client = getattr(node, '_dist_client', None)
+                dist_worker = getattr(node, '_dist_worker', None)
+                dist_registry = getattr(node, '_dist_registry', None)
+                
+                if subcmd == "generate":
+                    prompt = parts[1] if len(parts) > 1 else ""
+                    if not prompt:
+                        print("[ERROR] Usage: dist generate <prompt>")
+                        continue
+                    
+                    if not dist_client:
+                        # Fallback на локальный Ollama
+                        print("[INFO] Distributed client not available, using local Ollama")
+                        ollama_agent = agent_manager._agents.get("llm_local")
+                        if ollama_agent:
+                            print(f"[AI] Generating with local Ollama...")
+                            result, cost, error = await ollama_agent.execute({"prompt": prompt})
+                            if error:
+                                print(f"[ERROR] {error}")
+                            else:
+                                print(f"\n[RESPONSE]\n{result.get('response', '')}")
+                                print(f"\n[INFO] Tokens: {result.get('eval_count', 0)}, Cost: {cost:.2f}")
+                        else:
+                            print("[ERROR] No inference backend available")
+                        continue
+                    
+                    print(f"[DIST] Generating with distributed pipeline...")
+                    try:
+                        result = await dist_client.generate(
+                            model="qwen2.5-32b",
+                            prompt=prompt,
+                            max_tokens=100,
+                        )
+                        if result.success:
+                            print(f"\n[RESPONSE]\n{result.text}")
+                            print(f"\n[INFO] Model: {result.model_used}")
+                            print(f"       Tokens: {result.tokens_generated}")
+                            print(f"       Speed: {result.tokens_per_second:.1f} t/s")
+                            print(f"       Distributed: {result.distributed}")
+                            if result.distributed:
+                                print(f"       Shards: {result.shards_used}")
+                        else:
+                            print(f"[ERROR] {result.error}")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                elif subcmd == "models":
+                    print("[DIST] Known distributed models:")
+                    try:
+                        from agents.distributed.registry import KNOWN_MODELS
+                        for name, info in KNOWN_MODELS.items():
+                            print(f"  - {name}")
+                            print(f"      Layers: {info.total_layers}")
+                            print(f"      Params: {info.total_params_b}B")
+                            print(f"      Shards: {info.recommended_shards}")
+                            print(f"      Memory/shard: {info.memory_per_shard_gb}GB")
+                    except ImportError:
+                        print("[ERROR] Distributed module not available")
+                
+                elif subcmd == "shards":
+                    if dist_registry:
+                        shards = dist_registry.get_local_shards()
+                        if shards:
+                            print(f"[DIST] Local shards ({len(shards)}):")
+                            for s in shards:
+                                print(f"  - {s.model_name} layers {s.layer_start}-{s.layer_end}")
+                                print(f"      Status: {s.status.value}")
+                                print(f"      Memory: {s.gpu_memory_mb}MB")
+                        else:
+                            print("[INFO] No local shards loaded")
+                    else:
+                        print("[INFO] No shards loaded (registry not initialized)")
+                
+                elif subcmd == "load":
+                    if len(parts) < 4:
+                        print("[ERROR] Usage: dist load <model> <layer_start> <layer_end>")
+                        print("        Example: dist load qwen2.5-32b 0 16")
+                        continue
+                    
+                    model_name = parts[1]
+                    try:
+                        # Парсим layer_start и layer_end из оставшихся аргументов
+                        remaining = parts[2] if len(parts) > 2 else ""
+                        layer_parts = remaining.split()
+                        if len(layer_parts) < 2:
+                            print("[ERROR] Usage: dist load <model> <layer_start> <layer_end>")
+                            continue
+                        layer_start = int(layer_parts[0])
+                        layer_end = int(layer_parts[1])
+                    except ValueError:
+                        print("[ERROR] layer_start and layer_end must be integers")
+                        continue
+                    
+                    print(f"[DIST] Loading shard: {model_name} layers {layer_start}-{layer_end}")
+                    print("       (Using mock shard for demo)")
+                    
+                    try:
+                        from agents.distributed.worker import InferenceWorker
+                        from agents.distributed.registry import ModelRegistry
+                        
+                        # Инициализируем worker если нужно
+                        if not dist_worker:
+                            dist_registry = ModelRegistry()
+                            dist_worker = InferenceWorker(
+                                node_id=node.node_id,
+                                registry=dist_registry,
+                                host=node.host,
+                                port=node.port,
+                            )
+                            node._dist_worker = dist_worker
+                            node._dist_registry = dist_registry
+                        
+                        success = await dist_worker.load_shard(
+                            model_name=model_name,
+                            layer_start=layer_start,
+                            layer_end=layer_end,
+                            use_mock=True,  # Mock для demo
+                        )
+                        
+                        if success:
+                            await dist_worker.start()
+                            print(f"[OK] Shard loaded and worker started")
+                            print(f"     Shard ID: {dist_worker.current_shard_id}")
+                        else:
+                            print("[ERROR] Failed to load shard")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                elif subcmd == "unload":
+                    if dist_worker:
+                        await dist_worker.unload_shard()
+                        print("[OK] Shard unloaded")
+                    else:
+                        print("[INFO] No shard loaded")
+                
+                elif subcmd == "status":
+                    print("[DIST] Distributed Inference Status:")
+                    print(f"  Client: {'Active' if dist_client else 'Not initialized'}")
+                    print(f"  Worker: {'Active' if dist_worker else 'Not initialized'}")
+                    print(f"  Registry: {'Active' if dist_registry else 'Not initialized'}")
+                    
+                    if dist_worker:
+                        stats = dist_worker.get_stats()
+                        print(f"\n  Worker State: {stats.get('state', 'Unknown')}")
+                        if stats.get('shard'):
+                            shard = stats['shard']
+                            print(f"  Shard: {shard.get('shard_id', 'None')}")
+                            print(f"  Loaded: {shard.get('is_loaded', False)}")
+                            print(f"  Memory: {shard.get('memory_mb', 0)}MB")
+                            print(f"  Requests: {shard.get('total_requests', 0)}")
+                else:
+                    print("[ERROR] Unknown subcommand. Use: generate, models, shards, load, unload, status")
+            
+            # [DHT] Distributed Hash Table commands
+            elif cmd == "dht":
+                if not kademlia:
+                    print("[ERROR] DHT not available")
+                    continue
+                
+                if not args:
+                    print("[ERROR] Usage: dht <put|get|del|info> [args]")
+                    continue
+                
+                parts = args.split(maxsplit=2)
+                subcmd = parts[0].lower()
+                
+                if subcmd == "put":
+                    if len(parts) < 3:
+                        print("[ERROR] Usage: dht put <key> <value>")
+                        continue
+                    
+                    key = parts[1]
+                    value = parts[2].encode('utf-8')
+                    
+                    print(f"[DHT] Storing '{key}'...")
+                    try:
+                        count = await kademlia.dht_put(key, value)
+                        print(f"[OK] Stored on {count} nodes")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                elif subcmd == "get":
+                    if len(parts) < 2:
+                        print("[ERROR] Usage: dht get <key>")
+                        continue
+                    
+                    key = parts[1]
+                    
+                    print(f"[DHT] Looking up '{key}'...")
+                    try:
+                        value = await kademlia.dht_get(key)
+                        if value:
+                            try:
+                                text = value.decode('utf-8')
+                                print(f"[OK] Found: {text}")
+                            except UnicodeDecodeError:
+                                print(f"[OK] Found: {value.hex()} ({len(value)} bytes)")
+                        else:
+                            print(f"[WARN] Key '{key}' not found in DHT")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                elif subcmd == "del":
+                    if len(parts) < 2:
+                        print("[ERROR] Usage: dht del <key>")
+                        continue
+                    
+                    key = parts[1]
+                    
+                    try:
+                        deleted = await kademlia.dht_delete(key)
+                        if deleted:
+                            print(f"[OK] Deleted '{key}' from local storage")
+                        else:
+                            print(f"[WARN] Key '{key}' not found locally")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                elif subcmd == "info":
+                    try:
+                        stats = await kademlia.get_full_stats()
+                        print(f"""
+[DHT] Statistics:
+  Local ID: {stats['local_id'][:32]}...
+  Running: {stats['running']}
+
+  Routing Table:
+    Total nodes: {stats['routing_table']['total_nodes']}
+    Non-empty buckets: {stats['routing_table']['non_empty_buckets']}/{stats['routing_table']['total_buckets']}
+    K (bucket size): {stats['routing_table']['k']}
+
+  Storage:
+    Active entries: {stats['storage']['active_entries']}
+    Total size: {stats['storage']['total_size_bytes']} bytes
+""")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                else:
+                    print(f"[ERROR] Unknown DHT command: {subcmd}")
+                    print("  Available: put, get, del, info")
+            
+            elif cmd == "routing":
+                if not kademlia:
+                    print("[ERROR] DHT not available")
+                    continue
+                
+                stats = kademlia.routing_table.get_stats()
+                print(f"""
+[DHT] Routing Table:
+  Local ID: {stats['local_id'][:32]}...
+  Total nodes: {stats['total_nodes']}
+  Non-empty buckets: {stats['non_empty_buckets']}/{stats['total_buckets']}
+  K (bucket size): {stats['k']}
+  
+  Bucket sizes (first 10 non-empty):
+    {stats['bucket_sizes']}
+""")
+            
+            # [NAT] NAT Traversal commands
+            elif cmd == "nat":
+                if not args:
+                    print("[ERROR] Usage: nat <info|candidates|relay|connect> [args]")
+                    continue
+                
+                parts = args.split(maxsplit=1)
+                subcmd = parts[0].lower()
+                subargs = parts[1] if len(parts) > 1 else ""
+                
+                if subcmd == "info":
+                    # Показать информацию о NAT
+                    print("[NAT] Detecting NAT type...")
+                    try:
+                        from core.nat import STUNClient
+                        stun = STUNClient()
+                        mapped = await stun.get_mapped_address(node.port)
+                        
+                        if mapped:
+                            nat_type = await stun.detect_nat_type(node.port)
+                            print(f"""
+[NAT] Information:
+  Local address: {mapped.local_ip}:{mapped.local_port}
+  Public address: {mapped.ip}:{mapped.port}
+  NAT type: {nat_type.name}
+  Is public: {mapped.is_public}
+""")
+                        else:
+                            print("[WARN] Could not determine public address")
+                            print("       STUN servers may be unreachable")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                elif subcmd == "candidates":
+                    # Показать ICE candidates
+                    print("[NAT] Gathering ICE candidates...")
+                    try:
+                        from core.nat import CandidateGatherer
+                        gatherer = CandidateGatherer(node.port)
+                        candidates = await gatherer.gather()
+                        
+                        print(f"\n[NAT] ICE Candidates ({len(candidates)}):")
+                        for c in candidates:
+                            pub = "[PUBLIC]" if c.is_public else "[PRIVATE]"
+                            print(f"  {c.type.value:6} {c.transport.value:3} {c.ip}:{c.port} {pub}")
+                        
+                        # Публикуем в DHT если доступен
+                        if kademlia and candidates:
+                            candidates_data = [c.to_dict() for c in candidates]
+                            import json
+                            await kademlia.dht_put(
+                                f"ice:{node.node_id[:32]}",
+                                json.dumps(candidates_data).encode()
+                            )
+                            print(f"\n[OK] Published candidates to DHT")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                elif subcmd == "relay":
+                    # Управление relay сервером
+                    relay_cmd = subargs.lower() if subargs else "status"
+                    
+                    if relay_cmd == "start":
+                        if hasattr(node, '_relay_server') and node._relay_server:
+                            print("[WARN] Relay server already running")
+                        else:
+                            try:
+                                from core.nat import RelayServer
+                                relay = RelayServer(
+                                    host="0.0.0.0",
+                                    port=node.port + 1,
+                                    node_id=node.node_id,
+                                )
+                                await relay.start()
+                                node._relay_server = relay
+                                
+                                print(f"[OK] Relay server started on port {node.port + 1}")
+                                
+                                # Публикуем в DHT
+                                if kademlia:
+                                    from core.nat import STUNClient
+                                    stun = STUNClient()
+                                    mapped = await stun.get_mapped_address(node.port + 1)
+                                    if mapped and mapped.is_public:
+                                        import json
+                                        relay_info = {
+                                            "node_id": node.node_id,
+                                            "ip": mapped.ip,
+                                            "port": mapped.port,
+                                            "capacity": relay.available_slots,
+                                        }
+                                        await kademlia.dht_put(
+                                            f"relay:{node.node_id[:16]}",
+                                            json.dumps(relay_info).encode()
+                                        )
+                                        print(f"[OK] Published relay to DHT: {mapped.ip}:{mapped.port}")
+                            except Exception as e:
+                                print(f"[ERROR] {e}")
+                    
+                    elif relay_cmd == "stop":
+                        if hasattr(node, '_relay_server') and node._relay_server:
+                            await node._relay_server.stop()
+                            node._relay_server = None
+                            print("[OK] Relay server stopped")
+                        else:
+                            print("[WARN] Relay server not running")
+                    
+                    else:  # status
+                        if hasattr(node, '_relay_server') and node._relay_server:
+                            stats = node._relay_server.get_stats()
+                            print(f"""
+[NAT] Relay Server:
+  Running: {stats['running']}
+  Port: {stats['port']}
+  Connected peers: {stats['connected_peers']}/{stats['max_peers']}
+  Total relayed: {stats['total_bytes_relayed']} bytes
+""")
+                        else:
+                            print("[NAT] Relay server not running")
+                
+                elif subcmd == "connect":
+                    # Подключиться к пиру через ICE
+                    if not subargs:
+                        print("[ERROR] Usage: nat connect <peer_id_prefix>")
+                        continue
+                    
+                    peer_prefix = subargs
+                    
+                    # Ищем peer в DHT
+                    if not kademlia:
+                        print("[ERROR] DHT not available for peer lookup")
+                        continue
+                    
+                    print(f"[NAT] Looking up ICE candidates for {peer_prefix}...")
+                    
+                    # Пробуем найти candidates в DHT
+                    import json
+                    candidates_raw = await kademlia.dht_get(f"ice:{peer_prefix}")
+                    
+                    if not candidates_raw:
+                        print(f"[ERROR] No ICE candidates found for {peer_prefix}")
+                        continue
+                    
+                    try:
+                        remote_candidates_data = json.loads(candidates_raw.decode())
+                        from core.nat import Candidate, ICEAgent
+                        
+                        remote_candidates = [
+                            Candidate.from_dict(c) for c in remote_candidates_data
+                        ]
+                        
+                        print(f"[NAT] Found {len(remote_candidates)} remote candidates")
+                        
+                        # Создаём ICE agent и подключаемся
+                        ice = ICEAgent(
+                            node_id=node.node_id,
+                            local_port=node.port,
+                        )
+                        
+                        print("[NAT] Establishing ICE connection...")
+                        connection = await ice.connect(remote_candidates, peer_prefix)
+                        
+                        if connection:
+                            print(f"""
+[OK] ICE Connection established!
+  Type: {connection.connection_type}
+  Local: {connection.local_candidate.ip}:{connection.local_candidate.port}
+  Remote: {connection.remote_candidate.ip}:{connection.remote_candidate.port}
+  Latency: {connection.latency_ms:.1f}ms
+""")
+                        else:
+                            print("[ERROR] Failed to establish ICE connection")
+                            print("        Try: nat relay start (on a node with public IP)")
+                    except Exception as e:
+                        print(f"[ERROR] {e}")
+                
+                else:
+                    print(f"[ERROR] Unknown NAT command: {subcmd}")
+                    print("  Available: info, candidates, relay, connect")
+            
+            # [PRODUCTION] Health & Monitoring commands
+            elif cmd == "health":
+                if not health_checker:
+                    print("[WARN] Health checker not available (start with --metrics)")
+                else:
+                    status = await health_checker.get_status()
+                    print(f"\n[HEALTH] Overall: {status['status'].upper()}")
+                    print(f"  Uptime: {status.get('uptime', 0):.0f}s")
+                    print("\n  Components:")
+                    for name, comp in status.get('components', {}).items():
+                        status_str = comp['status'].upper()
+                        msg = comp.get('message', '')
+                        rt = comp.get('response_time_ms', 0)
+                        print(f"    {name}: {status_str} ({msg}, {rt:.1f}ms)")
+            
+            elif cmd == "metrics":
+                if not metrics_collector:
+                    print("[WARN] Metrics collector not available (start with --metrics)")
+                else:
+                    data = metrics_collector.export_json()
+                    print("\n[METRICS]")
+                    print("\n  Counters:")
+                    for name, value in data.get('counters', {}).items():
+                        if isinstance(value, (int, float)):
+                            print(f"    {name}: {value}")
+                    print("\n  Gauges:")
+                    for name, value in data.get('gauges', {}).items():
+                        if isinstance(value, (int, float)):
+                            print(f"    {name}: {value}")
+            
+            elif cmd == "security":
+                if not rate_limiter and not dos_protector:
+                    print("[WARN] Security modules not available (start without --no-security)")
+                else:
+                    print("\n[SECURITY]")
+                    if rate_limiter:
+                        stats = rate_limiter.get_stats()
+                        print(f"\n  Rate Limiter:")
+                        print(f"    Total checks: {stats.get('total_checks', 0)}")
+                        print(f"    Allowed: {stats.get('total_allowed', 0)}")
+                        print(f"    Denied: {stats.get('total_denied', 0)}")
+                        print(f"    Tracked peers: {stats.get('tracked_peers', 0)}")
+                        print(f"    Banned: {stats.get('banned_peers', 0)}")
+                    if dos_protector:
+                        stats = dos_protector.get_stats()
+                        print(f"\n  DoS Protector:")
+                        print(f"    Tracked peers: {stats.get('tracked_peers', 0)}")
+                        print(f"    Temp banned: {stats.get('temp_banned', 0)}")
+                        print(f"    Perm banned: {stats.get('perm_banned', 0)}")
+                        print(f"    Global conn/min: {stats.get('global_connection_rate', 0):.1f}")
+                        print(f"    Global msg/sec: {stats.get('global_message_rate', 0):.1f}")
+            
+            elif cmd == "banned":
+                if not dos_protector:
+                    print("[WARN] DoS protector not available")
+                else:
+                    stats = dos_protector.get_stats()
+                    temp = stats.get('temp_banned', 0)
+                    perm = stats.get('perm_banned', 0)
+                    if temp == 0 and perm == 0:
+                        print("[INFO] No banned peers")
+                    else:
+                        print(f"\n[BANNED] Temp: {temp}, Permanent: {perm}")
+                        events = dos_protector.get_recent_events(20)
+                        if events:
+                            print("\n  Recent threats:")
+                            for event in events[-10:]:
+                                print(f"    {event['peer_id']} - {event['attack_type']} ({event['threat_level']})")
+            
+            elif cmd == "ban":
+                if not dos_protector:
+                    print("[WARN] DoS protector not available")
+                else:
+                    ban_args = args.split()
+                    if len(ban_args) < 1:
+                        print("[ERROR] Usage: ban <peer_id> [duration_seconds]")
+                    else:
+                        peer_prefix = ban_args[0]
+                        duration = float(ban_args[1]) if len(ban_args) > 1 else 3600.0
+                        
+                        # Find full peer_id
+                        full_id = None
+                        for p in node.peer_manager.get_active_peers():
+                            if p.node_id.startswith(peer_prefix):
+                                full_id = p.node_id
+                                break
+                        
+                        if full_id:
+                            dos_protector.ban(full_id, duration=duration)
+                            print(f"[OK] Banned {full_id[:16]}... for {duration}s")
+                        else:
+                            # Ban by prefix anyway
+                            dos_protector.ban(peer_prefix, duration=duration)
+                            print(f"[OK] Banned {peer_prefix}... for {duration}s")
+            
+            elif cmd == "unban":
+                if not dos_protector:
+                    print("[WARN] DoS protector not available")
+                else:
+                    if not args:
+                        print("[ERROR] Usage: unban <peer_id>")
+                    else:
+                        dos_protector.unban(args)
+                        print(f"[OK] Unbanned {args[:16]}...")
+            
             else:
                 print(f"[ERROR] Unknown command: {cmd}. Type 'help' for commands.")
                 
@@ -501,9 +1253,43 @@ Examples:
         help="Disable interactive shell",
     )
     parser.add_argument(
+        "--webui", "-w",
+        action="store_true",
+        help="Enable Web UI (default port: 8080)",
+    )
+    parser.add_argument(
+        "--webui-port",
+        type=int,
+        default=8080,
+        help="Web UI port (default: 8080)",
+    )
+    parser.add_argument(
         "--verbose", "-v",
         action="store_true",
         help="Enable verbose logging",
+    )
+    
+    # Production arguments
+    parser.add_argument(
+        "--metrics",
+        action="store_true",
+        help="Enable metrics collection and export",
+    )
+    parser.add_argument(
+        "--health-port",
+        type=int,
+        default=0,
+        help="HTTP port for health/metrics endpoints (0=disabled)",
+    )
+    parser.add_argument(
+        "--no-persistence",
+        action="store_true",
+        help="Disable state persistence",
+    )
+    parser.add_argument(
+        "--no-security",
+        action="store_true",
+        help="Disable rate limiting and DoS protection",
     )
     
     args = parser.parse_args()
@@ -518,6 +1304,66 @@ Examples:
     
     # Загружаем идентичность
     crypto = load_or_create_identity(args.identity)
+    
+    # [PRODUCTION] Initialize StateManager for persistence
+    state_manager = None
+    saved_state = None
+    if PERSISTENCE_AVAILABLE and not args.no_persistence:
+        state_manager = StateManager(
+            db_path=config.persistence.state_db_path,
+            auto_save_interval=config.persistence.auto_save_interval,
+        )
+        await state_manager.initialize()
+        saved_state = await state_manager.load_state()
+        if saved_state:
+            logger.info(f"[PERSISTENCE] Restored state: {len(saved_state.peers)} peers")
+        else:
+            logger.info("[PERSISTENCE] No saved state found, starting fresh")
+    
+    # [PRODUCTION] Initialize Security modules
+    rate_limiter = None
+    dos_protector = None
+    if SECURITY_AVAILABLE and not args.no_security:
+        rate_limiter = RateLimiter(
+            default_tokens_per_second=config.security.rate_limit_messages_per_sec,
+            default_bucket_size=config.security.rate_limit_burst_size,
+        )
+        await rate_limiter.start()
+        
+        dos_protector = DoSProtector(
+            max_connections_per_minute=config.security.rate_limit_connections_per_min,
+            max_messages_per_second=config.security.rate_limit_messages_per_sec,
+            max_bandwidth_per_second=config.security.dos_max_bandwidth_per_sec,
+            temp_ban_duration=config.security.dos_temp_ban_duration,
+            perm_ban_threshold=config.security.dos_perm_ban_threshold,
+        )
+        await dos_protector.start()
+        
+        # Whitelist bootstrap nodes
+        for node_id in config.security.whitelist:
+            rate_limiter.whitelist_add(node_id)
+            dos_protector.whitelist_add(node_id)
+        
+        logger.info("[SECURITY] Rate limiter and DoS protector started")
+    
+    # [PRODUCTION] Initialize Monitoring
+    health_checker = None
+    metrics_collector = None
+    if MONITORING_AVAILABLE and (args.metrics or args.health_port > 0):
+        metrics_collector = get_metrics()
+        
+        health_checker = HealthChecker(
+            check_interval=config.monitoring.health_check_interval,
+            timeout=config.monitoring.health_check_timeout,
+        )
+        
+        # Register health checks
+        health_checker.register("memory", check_memory)
+        health_checker.register("disk", check_disk)
+        health_checker.register("cpu", check_cpu)
+        
+        await health_checker.start()
+        logger.info("[MONITORING] Health checker and metrics collector started")
     
     # Инициализируем Ledger
     ledger = Ledger(args.db, debt_limit=args.debt_limit)
@@ -573,6 +1419,37 @@ Examples:
     # Запускаем узел
     await node.start()
     
+    # [DHT] Инициализируем Kademlia DHT
+    kademlia = None
+    try:
+        from core.dht.node import KademliaNode
+        kademlia = KademliaNode(node, storage_path=f"dht_{args.port}.db")
+        await kademlia.start()
+        logger.info(f"[DHT] Kademlia started: {kademlia.local_id.hex()[:16]}...")
+    except ImportError as e:
+        logger.warning(f"[DHT] Not available: {e}")
+    except Exception as e:
+        logger.error(f"[DHT] Failed to start: {e}")
+    
+    # [CORTEX] Инициализируем Cortex - Автономную Систему Знаний
+    cortex = None
+    if CORTEX_AVAILABLE:
+        try:
+            cortex = create_cortex_service(
+                node=node,
+                ledger=ledger,
+                agent_manager=agent_manager,
+                kademlia=kademlia,
+                enable_automata=True,  # Включаем автономный цикл
+            )
+            await cortex.start()
+            logger.info("[CORTEX] Autonomous Knowledge System started")
+        except Exception as e:
+            logger.warning(f"[CORTEX] Failed to start: {e}")
+            cortex = None
+    else:
+        logger.info("[CORTEX] Not available (module not installed)")
+    
     # Graceful shutdown
     shutdown_event = asyncio.Event()
     
@@ -588,12 +1465,83 @@ Examples:
             pass
     
     try:
-        if args.no_shell:
+        if args.webui:
+            # Запуск Web UI
+            try:
+                from webui import create_webui
+                
+                webui = create_webui(
+                    node=node,
+                    ledger=ledger,
+                    agent_manager=agent_manager,
+                    kademlia=kademlia,
+                    cortex=cortex,
+                    title=f"P2P Node - {crypto.node_id[:16]}...",
+                )
+                
+                logger.info(f"[WEBUI] Starting on http://0.0.0.0:{args.webui_port}")
+                logger.info("[WEBUI] Interactive shell disabled when WebUI is active")
+                
+                # NiceGUI блокирует, поэтому shell недоступен
+                await webui.start(host="0.0.0.0", port=args.webui_port)
+                
+            except ImportError as e:
+                logger.error(f"[WEBUI] Failed to import: {e}")
+                logger.error("[WEBUI] Install with: pip install nicegui")
+                await interactive_shell(
+                    node, ledger, agent_manager, kademlia,
+                    rate_limiter=rate_limiter,
+                    dos_protector=dos_protector,
+                    health_checker=health_checker,
+                    metrics_collector=metrics_collector,
+                )
+        elif args.no_shell:
             logger.info("[MAIN] Running in daemon mode. Press Ctrl+C to stop.")
             await shutdown_event.wait()
         else:
-            await interactive_shell(node, ledger, agent_manager)
+            await interactive_shell(
+                node, ledger, agent_manager, kademlia,
+                rate_limiter=rate_limiter,
+                dos_protector=dos_protector,
+                health_checker=health_checker,
+                metrics_collector=metrics_collector,
+            )
     finally:
+        # [PRODUCTION] Save state before shutdown
+        if state_manager:
+            logger.info("[PERSISTENCE] Saving state...")
+            current_state = NodeState(
+                node_id=crypto.node_id,
+                host=args.host,
+                port=args.port,
+            )
+            # Add connected peers to state
+            for peer in node.peer_manager.get_active_peers():
+                peer_record = PersistentPeerRecord(
+                    node_id=peer.node_id,
+                    host=peer.host,
+                    port=peer.port,
+                    last_connected=time.time(),
+                )
+                current_state.peers[peer.node_id] = peer_record
+            await state_manager.save_state(current_state)
+            await state_manager.stop_auto_save()
+        
+        # Stop Cortex
+        if cortex:
+            await cortex.stop()
+            logger.info("[CORTEX] Stopped")
+        
+        # Stop production modules
+        if health_checker:
+            await health_checker.stop()
+        if rate_limiter:
+            await rate_limiter.stop()
+        if dos_protector:
+            await dos_protector.stop()
+        
+        if kademlia:
+            await kademlia.stop()
         await node.stop()
         await ledger.close()
         logger.info("[MAIN] Shutdown complete")
