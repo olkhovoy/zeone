@@ -58,6 +58,13 @@ import sys
 import time
 from pathlib import Path
 from typing import List, Tuple, Optional
+from collections import deque
+
+# Configure portable environment before heavy imports
+ROOT_DIR = Path(__file__).parent
+from core.env_setup import configure_environment
+configure_environment(ROOT_DIR)
+from core.logger import UIStreamHandler
 
 # Загрузка переменных окружения из .env файла
 try:
@@ -71,6 +78,7 @@ from core.node import Node
 from core.transport import Crypto, Message, MessageType
 from economy.ledger import Ledger, DEFAULT_DEBT_LIMIT_BYTES
 from agents.manager import AgentManager, ServiceRequest, ServiceResponse
+from core.updater import UpdateManager
 
 # Production imports (optional)
 try:
@@ -107,6 +115,12 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("p2p")
+
+# UI log handler buffer
+ui_log_buffer = deque(maxlen=1000)
+ui_handler = UIStreamHandler(ui_log_buffer)
+ui_handler.setLevel(logging.INFO)
+logging.getLogger().addHandler(ui_handler)
 
 
 def format_bytes(num_bytes: float) -> str:
@@ -1264,6 +1278,11 @@ Examples:
         help="Web UI port (default: 8080)",
     )
     parser.add_argument(
+        "--auto-update",
+        action="store_true",
+        help="Enable auto-update from git with periodic checks",
+    )
+    parser.add_argument(
         "--verbose", "-v",
         action="store_true",
         help="Enable verbose logging",
@@ -1299,6 +1318,7 @@ Examples:
     
     # Парсим bootstrap узлы
     bootstrap_nodes = parse_bootstrap(args.bootstrap)
+    logger.info(f"[BOOTSTRAP] Parsed bootstrap args: {bootstrap_nodes}")
     if bootstrap_nodes:
         config.network.bootstrap_nodes = bootstrap_nodes
     
@@ -1373,6 +1393,13 @@ Examples:
     # [MARKET] Инициализируем AgentManager с Ledger и node_id
     agent_manager = AgentManager(ledger=ledger, node_id=crypto.node_id)
     logger.info(f"[AGENTS] Initialized with services: {list(agent_manager._agents.keys())}")
+
+    # Vector store / background ingestion
+    from cortex.archivist.vector_store import VectorStore
+    from cortex.background import IdleWorker
+    vector_store = VectorStore()
+    idle_worker = IdleWorker(ledger=ledger, vector_store=vector_store)
+    await idle_worker.start()
     
     # Создаем узел с интегрированным ledger и agent_manager
     node = Node(
@@ -1417,7 +1444,21 @@ Examples:
     node.on_service_response(on_service_response)
     
     # Запускаем узел
+    logger.info(f"[BOOTSTRAP] Using peers: {config.network.bootstrap_nodes}")
     await node.start()
+
+    # Periodic auto-update loop
+    if args.auto_update:
+        async def _auto_update_loop():
+            while True:
+                await asyncio.sleep(21600)  # 6 hours
+                has_update, log = updater.check_update_available()
+                if has_update:
+                    logger.info(f"[UPDATER] Update available:\n" + "\n".join(log))
+                    if updater.perform_update():
+                        logger.info("[UPDATER] Update applied, restarting...")
+                        updater.restart_node()
+        asyncio.create_task(_auto_update_loop())
     
     # [DHT] Инициализируем Kademlia DHT
     kademlia = None
@@ -1425,6 +1466,9 @@ Examples:
         from core.dht.node import KademliaNode
         kademlia = KademliaNode(node, storage_path=f"dht_{args.port}.db")
         await kademlia.start()
+        if bootstrap_nodes:
+            logger.info(f"[DHT] Bootstrapping Kademlia with {bootstrap_nodes}")
+            await kademlia.bootstrap(bootstrap_nodes)
         logger.info(f"[DHT] Kademlia started: {kademlia.local_id.hex()[:16]}...")
     except ImportError as e:
         logger.warning(f"[DHT] Not available: {e}")
@@ -1476,6 +1520,7 @@ Examples:
                     agent_manager=agent_manager,
                     kademlia=kademlia,
                     cortex=cortex,
+                    idle_worker=idle_worker,
                     title=f"P2P Node - {crypto.node_id[:16]}...",
                 )
                 
@@ -1542,6 +1587,8 @@ Examples:
         
         if kademlia:
             await kademlia.stop()
+        if idle_worker:
+            await idle_worker.stop()
         await node.stop()
         await ledger.close()
         logger.info("[MAIN] Shutdown complete")
@@ -1552,3 +1599,11 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
+    updater = UpdateManager(Path(__file__).parent)
+    if args.auto_update:
+        has_update, log = updater.check_update_available()
+        if has_update:
+            logger.info(f"[UPDATER] Update available:\n" + "\n".join(log))
+            if updater.perform_update():
+                logger.info("[UPDATER] Update applied, restarting...")
+                updater.restart_node()

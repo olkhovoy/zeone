@@ -1,0 +1,18 @@
+{
+  "node_id": "oTXo5i/wmb/HnQ7WZX+ro+PNxhLJFmu+zRmXZNnvAEw=",
+  "host": "127.0.0.1",
+  "port": 9001,
+  "created_at": 1764775653.7799466,
+  "last_saved": 1764775653.779958,
+  "uptime_total": 0.0,
+  "peers": {},
+  "bootstrap_nodes": [],
+  "dht_node_id": "",
+  "dht_stored_keys": 0,
+  "total_connections": 0,
+  "total_messages_sent": 0,
+  "total_messages_received": 0,
+  "total_bytes_sent": 0,
+  "total_bytes_received": 0,
+  "_backup_time": 1764775653.7883663
+}
